@@ -134,7 +134,7 @@ export async function getCurrentSessionUser(): Promise<AuthUser | null> {
       const supaUser = data.session?.user;
       if (supaUser && supaUser.email) {
         const storedRole = supaUser.user_metadata?.role as UserRole | undefined;
-        return {
+        const supaAuthUser: AuthUser = {
           id: supaUser.id,
           email: supaUser.email,
           fullName:
@@ -149,6 +149,8 @@ export async function getCurrentSessionUser(): Promise<AuthUser | null> {
           role: resolveUserRole(supaUser.email, storedRole),
           provider: supaUser.app_metadata?.provider === 'google' ? 'google' : 'email',
         };
+        setMemorySession(data.session?.access_token || null, supaAuthUser);
+        return supaAuthUser;
       }
     } catch {
       // ignore
@@ -233,7 +235,7 @@ export async function signInWithEmailPassword(
             role: resolveUserRole(supaData.user.email, storedRole),
             provider: 'email',
           };
-          memoryCurrentUser = user;
+          setMemorySession(supaData.session?.access_token || null, user);
           return { user };
         }
       }

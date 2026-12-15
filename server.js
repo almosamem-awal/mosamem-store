@@ -5,7 +5,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import { createClient } from "@supabase/supabase-js";
 dotenv.config();
+const supabaseServerUrl = (process.env.VITE_SUPABASE_URL || "").trim();
+const supabaseServerAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || "").trim();
+const supabaseAuthClient = supabaseServerUrl.startsWith("http") && supabaseServerAnonKey.length > 10 ? createClient(supabaseServerUrl, supabaseServerAnonKey, {
+  auth: { persistSession: false, autoRefreshToken: false }
+}) : null;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.resolve(__dirname, "data");
@@ -237,19 +243,44 @@ function buildPublicPaymentGateways() {
     }
   };
 }
-function extractBearerUser(req) {
+async function extractBearerUser(req) {
   const header = req.headers.authorization || "";
   if (!header.startsWith("Bearer ")) return null;
   const token = header.slice("Bearer ".length).trim();
   if (!token) return null;
   const payload = verifySessionToken(token);
-  if (!payload) return null;
-  const found = serverUsers.find((u) => u.id === payload.sub);
-  if (!found) return null;
-  return sanitizeUser(found);
+  if (payload) {
+    const found = serverUsers.find((u) => u.id === payload.sub);
+    if (found) return sanitizeUser(found);
+  }
+  if (supabaseAuthClient) {
+    try {
+      const { data, error } = await supabaseAuthClient.auth.getUser(token);
+      const supaUser = data?.user;
+      if (!error && supaUser?.email) {
+        const email = supaUser.email.trim().toLowerCase();
+        const storedRole = supaUser.user_metadata?.role;
+        const role = isSuperAdminEmail(email) ? "superadmin" : storedRole === "superadmin" || storedRole === "admin" || storedRole === "customer" ? storedRole : serverUsers.find((u) => u.email.trim().toLowerCase() === email)?.role === "admin" ? "admin" : "customer";
+        return {
+          id: supaUser.id,
+          email,
+          fullName: supaUser.user_metadata?.full_name || email.split("@")[0],
+          phone: supaUser.user_metadata?.phone,
+          phoneVerified: Boolean(supaUser.user_metadata?.phone_verified),
+          correspondenceEmail: supaUser.user_metadata?.correspondence_email || email,
+          defaultDistrict: supaUser.user_metadata?.default_district,
+          streetAddress: supaUser.user_metadata?.street_address,
+          role,
+          provider: supaUser.app_metadata?.provider === "google" ? "google" : "email"
+        };
+      }
+    } catch {
+    }
+  }
+  return null;
 }
-function requireAuth(req, res, next) {
-  const user = extractBearerUser(req);
+async function requireAuth(req, res, next) {
+  const user = await extractBearerUser(req);
   if (!user) {
     res.status(401).json({ ok: false, error: "\u064A\u0644\u0632\u0645 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0644\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0625\u062C\u0631\u0627\u0621." });
     return;
@@ -257,8 +288,8 @@ function requireAuth(req, res, next) {
   req.authUser = user;
   next();
 }
-function requireAdmin(req, res, next) {
-  const user = extractBearerUser(req);
+async function requireAdmin(req, res, next) {
+  const user = await extractBearerUser(req);
   if (!user) {
     res.status(401).json({ ok: false, error: "\u064A\u0644\u0632\u0645 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0628\u062D\u0633\u0627\u0628 \u0645\u0634\u0631\u0641 \u0623\u0648 \u0645\u062F\u064A\u0631 \u0627\u0644\u062A\u0637\u0628\u064A\u0642." });
     return;
@@ -273,8 +304,8 @@ function requireAdmin(req, res, next) {
   req.authUser = user;
   next();
 }
-function requireSuperAdmin(req, res, next) {
-  const user = extractBearerUser(req);
+async function requireSuperAdmin(req, res, next) {
+  const user = await extractBearerUser(req);
   if (!user) {
     res.status(401).json({ ok: false, error: "\u064A\u0644\u0632\u0645 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0628\u062D\u0633\u0627\u0628 \u0645\u062F\u064A\u0631 \u0627\u0644\u062A\u0637\u0628\u064A\u0642." });
     return;

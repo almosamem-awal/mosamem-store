@@ -5,8 +5,18 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { createClient } from '@supabase/supabase-js';
 
 dotenv.config();
+
+const supabaseServerUrl = (process.env.VITE_SUPABASE_URL || '').trim();
+const supabaseServerAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const supabaseAuthClient =
+  supabaseServerUrl.startsWith('http') && supabaseServerAnonKey.length > 10
+    ? createClient(supabaseServerUrl, supabaseServerAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -352,20 +362,54 @@ function buildPublicPaymentGateways() {
   };
 }
 
-function extractBearerUser(req: Request): AuthenticatedUser | null {
+async function extractBearerUser(req: Request): Promise<AuthenticatedUser | null> {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return null;
   const token = header.slice('Bearer '.length).trim();
   if (!token) return null;
   const payload = verifySessionToken(token);
-  if (!payload) return null;
-  const found = serverUsers.find((u) => u.id === payload.sub);
-  if (!found) return null;
-  return sanitizeUser(found);
+  if (payload) {
+    const found = serverUsers.find((u) => u.id === payload.sub);
+    if (found) return sanitizeUser(found);
+  }
+  if (supabaseAuthClient) {
+    try {
+      const { data, error } = await supabaseAuthClient.auth.getUser(token);
+      const supaUser = data?.user;
+      if (!error && supaUser?.email) {
+        const email = supaUser.email.trim().toLowerCase();
+        const storedRole = supaUser.user_metadata?.role as UserRole | undefined;
+        const role: UserRole = isSuperAdminEmail(email)
+          ? 'superadmin'
+          : storedRole === 'superadmin' || storedRole === 'admin' || storedRole === 'customer'
+            ? storedRole
+            : serverUsers.find((u) => u.email.trim().toLowerCase() === email)?.role === 'admin'
+              ? 'admin'
+              : 'customer';
+        return {
+          id: supaUser.id,
+          email,
+          fullName:
+            (supaUser.user_metadata?.full_name as string | undefined) || email.split('@')[0],
+          phone: supaUser.user_metadata?.phone as string | undefined,
+          phoneVerified: Boolean(supaUser.user_metadata?.phone_verified),
+          correspondenceEmail:
+            (supaUser.user_metadata?.correspondence_email as string | undefined) || email,
+          defaultDistrict: supaUser.user_metadata?.default_district as string | undefined,
+          streetAddress: supaUser.user_metadata?.street_address as string | undefined,
+          role,
+          provider: supaUser.app_metadata?.provider === 'google' ? 'google' : 'email',
+        };
+      }
+    } catch {
+      // ignore invalid Supabase token
+    }
+  }
+  return null;
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const user = extractBearerUser(req);
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  const user = await extractBearerUser(req);
   if (!user) {
     res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول للوصول إلى هذا الإجراء.' });
     return;
@@ -374,8 +418,8 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   next();
 }
 
-function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const user = extractBearerUser(req);
+async function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  const user = await extractBearerUser(req);
   if (!user) {
     res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب مشرف أو مدير التطبيق.' });
     return;
@@ -391,8 +435,8 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
   next();
 }
 
-function requireSuperAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const user = extractBearerUser(req);
+async function requireSuperAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  const user = await extractBearerUser(req);
   if (!user) {
     res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب مدير التطبيق.' });
     return;
