@@ -266,8 +266,44 @@ export interface StoreSnapshot {
   sallaSettings: SallaIntegrationSettings;
 }
 
+async function fetchServerStoreState(): Promise<Partial<{
+  products: Product[];
+  categories: Category[];
+  coupons: Coupon[];
+  storeSettings: StoreThemeSettings;
+  seo: MarketingSeoSettings;
+  policy: ReturnPolicySettings;
+}>> {
+  try {
+    const res = await fetch('/api/store-state');
+    if (!res.ok) return {};
+    const data = (await res.json()) as { ok?: boolean; state?: Record<string, unknown> };
+    return (data.ok && data.state ? data.state : {}) as ReturnType<typeof fetchServerStoreState> extends Promise<infer T> ? T : never;
+  } catch {
+    return {};
+  }
+}
+
+function syncStoreStateToServer(patch: Record<string, unknown>): void {
+  try {
+    void fetch('/api/admin/store-state', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(patch),
+    }).catch(() => {});
+  } catch {
+    // ignore network failure
+  }
+}
+
 export async function loadInitialStoreState(): Promise<StoreSnapshot> {
-  const publicGateways = await fetchPublicPaymentGateways();
+  const [publicGateways, serverState] = await Promise.all([
+    fetchPublicPaymentGateways(),
+    fetchServerStoreState(),
+  ]);
 
   if (supabase) {
     try {
@@ -287,46 +323,54 @@ export async function loadInitialStoreState(): Promise<StoreSnapshot> {
             })
           : null;
 
+      const effectiveStoreRow = serverState.storeSettings ?? remoteSettingsRow;
       const hydratedStoreSettings = migrateBrandStringsDeep(
-        remoteSettingsRow
+        effectiveStoreRow
           ? {
               ...INITIAL_STORE_SETTINGS,
-              ...remoteSettingsRow,
+              ...effectiveStoreRow,
               heroSlides:
-                Array.isArray(remoteSettingsRow.heroSlides) &&
-                remoteSettingsRow.heroSlides.length > 0
-                  ? remoteSettingsRow.heroSlides
+                Array.isArray(effectiveStoreRow.heroSlides) &&
+                effectiveStoreRow.heroSlides.length > 0
+                  ? effectiveStoreRow.heroSlides
                   : INITIAL_STORE_SETTINGS.heroSlides,
             }
           : readJson(KEYS.storeSettings, INITIAL_STORE_SETTINGS)
       );
 
       const hydratedSeo = migrateBrandStringsDeep(
-        remoteSettingsRow?.seo ?? readJson(KEYS.seo, INITIAL_MARKETING_SEO)
+        serverState.seo ?? remoteSettingsRow?.seo ?? readJson(KEYS.seo, INITIAL_MARKETING_SEO)
       );
       const hydratedPolicy = migrateBrandStringsDeep(
-        remoteSettingsRow?.policy ?? readJson(KEYS.policy, INITIAL_RETURN_POLICY)
+        serverState.policy ?? remoteSettingsRow?.policy ?? readJson(KEYS.policy, INITIAL_RETURN_POLICY)
       );
 
       const remoteCategories =
-        !catRes.error && Array.isArray(catRes.data) && catRes.data.length > 0
-          ? (catRes.data as Array<Record<string, unknown>>).map((c) => ({
-              id: String(c.id || ''),
-              nameAr: String(c.nameAr || c.name_ar || ''),
-              nameEn: String(c.nameEn || c.name_en || ''),
-              slug: String(c.slug || ''),
-              descriptionAr: String(c.descriptionAr || c.description_ar || ''),
-              bulkDiscountPercent: Number(c.bulkDiscountPercent ?? c.discount_percentage ?? 0),
-              hidden: typeof c.hidden === 'boolean' ? c.hidden : c.is_active === false,
-            }))
-          : readJson(KEYS.categories, INITIAL_CATEGORIES);
+        Array.isArray(serverState.categories) && serverState.categories.length > 0
+          ? serverState.categories
+          : !catRes.error && Array.isArray(catRes.data) && catRes.data.length > 0
+            ? (catRes.data as Array<Record<string, unknown>>).map((c) => ({
+                id: String(c.id || ''),
+                nameAr: String(c.nameAr || c.name_ar || ''),
+                nameEn: String(c.nameEn || c.name_en || ''),
+                slug: String(c.slug || ''),
+                descriptionAr: String(c.descriptionAr || c.description_ar || ''),
+                bulkDiscountPercent: Number(c.bulkDiscountPercent ?? c.discount_percentage ?? 0),
+                hidden: typeof c.hidden === 'boolean' ? c.hidden : c.is_active === false,
+              }))
+            : readJson(KEYS.categories, INITIAL_CATEGORIES);
 
       const remoteProducts =
-        !prodRes.error && Array.isArray(prodRes.data) && prodRes.data.length > 0
-          ? (prodRes.data as Product[])
-          : readJson(KEYS.products, INITIAL_PRODUCTS);
+        Array.isArray(serverState.products) && serverState.products.length > 0
+          ? serverState.products
+          : !prodRes.error && Array.isArray(prodRes.data) && prodRes.data.length > 0
+            ? (prodRes.data as Product[])
+            : readJson(KEYS.products, INITIAL_PRODUCTS);
 
       if (
+        serverState.storeSettings ||
+        (Array.isArray(serverState.products) && serverState.products.length > 0) ||
+        (Array.isArray(serverState.categories) && serverState.categories.length > 0) ||
         (!prodRes.error && prodRes.data && prodRes.data.length > 0) ||
         (!catRes.error && catRes.data && catRes.data.length > 0)
       ) {
@@ -334,9 +378,11 @@ export async function loadInitialStoreState(): Promise<StoreSnapshot> {
           products: remoteProducts,
           categories: remoteCategories,
           coupons:
-            !cpnRes.error && cpnRes.data?.length
-              ? (cpnRes.data as Coupon[])
-              : INITIAL_COUPONS,
+            Array.isArray(serverState.coupons) && serverState.coupons.length > 0
+              ? serverState.coupons
+              : !cpnRes.error && cpnRes.data?.length
+                ? (cpnRes.data as Coupon[])
+                : INITIAL_COUPONS,
           orders:
             !ordRes.error && ordRes.data?.length
               ? (ordRes.data as Order[])
@@ -370,8 +416,9 @@ export async function loadInitialStoreState(): Promise<StoreSnapshot> {
 
 export function persistProducts(products: Product[]): void {
   writeJson(KEYS.products, products);
+  syncStoreStateToServer({ products });
   if (supabase) {
-    void supabase.from('products').upsert(products);
+    void supabase.from('products').upsert(products).then(() => {});
   }
 }
 
@@ -584,15 +631,17 @@ export async function deleteProductImageFromDatabase(imageUrl: string): Promise<
 
 export function persistCategories(categories: Category[]): void {
   writeJson(KEYS.categories, categories);
+  syncStoreStateToServer({ categories });
   if (supabase) {
-    void supabase.from('categories').upsert(categories);
+    void supabase.from('categories').upsert(categories).then(() => {});
   }
 }
 
 export function persistCoupons(coupons: Coupon[]): void {
   writeJson(KEYS.coupons, coupons);
+  syncStoreStateToServer({ coupons });
   if (supabase) {
-    void supabase.from('coupons').upsert(coupons);
+    void supabase.from('coupons').upsert(coupons).then(() => {});
   }
 }
 
@@ -630,9 +679,10 @@ export async function updateOrderStatusRecord(
 
 export function persistSeoSettings(seo: MarketingSeoSettings): void {
   writeJson(KEYS.seo, seo);
+  syncStoreStateToServer({ seo });
   if (supabase) {
     try {
-      void supabase.from('store_settings').upsert({ id: 'default', seo });
+      void supabase.from('store_settings').upsert({ id: 'default', seo }).then(() => {});
     } catch {
       // ignore if table not provisioned
     }
@@ -641,9 +691,10 @@ export function persistSeoSettings(seo: MarketingSeoSettings): void {
 
 export function persistReturnPolicy(policy: ReturnPolicySettings): void {
   writeJson(KEYS.policy, policy);
+  syncStoreStateToServer({ policy });
   if (supabase) {
     try {
-      void supabase.from('store_settings').upsert({ id: 'default', policy });
+      void supabase.from('store_settings').upsert({ id: 'default', policy }).then(() => {});
     } catch {
       // ignore if table not provisioned
     }
@@ -652,9 +703,22 @@ export function persistReturnPolicy(policy: ReturnPolicySettings): void {
 
 export function persistStoreSettings(settings: StoreThemeSettings): void {
   writeJson(KEYS.storeSettings, settings);
+  syncStoreStateToServer({ storeSettings: settings });
   if (supabase) {
     try {
-      void supabase.from('store_settings').upsert({ id: 'default', ...settings });
+      const cleanSettings = {
+        id: 'default',
+        primaryColor: settings.primaryColor,
+        secondaryColor: settings.secondaryColor,
+        logoUrl: settings.logoUrl,
+        themePreset: settings.themePreset,
+        wheelTargetCouponId: settings.wheelTargetCouponId ?? null,
+        heroImageUrl: settings.heroImageUrl ?? null,
+        customHeroImages: settings.customHeroImages ?? [],
+        heroSlides: settings.heroSlides ?? [],
+        visibility: settings.visibility ?? {},
+      };
+      void supabase.from('store_settings').upsert(cleanSettings).then(() => {});
     } catch {
       // ignore if table not provisioned
     }

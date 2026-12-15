@@ -33,6 +33,11 @@ storeDb.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_product_images_product_id
     ON product_images (product_id, sort_order, created_at);
+  CREATE TABLE IF NOT EXISTS store_kv (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 const ALLOWED_IMAGE_MIMES = /* @__PURE__ */ new Set([
   "image/jpeg",
@@ -362,6 +367,45 @@ async function startServer() {
       city: "Riyadh",
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
+  });
+  app.get("/api/store-state", (_req, res) => {
+    try {
+      const rows = storeDb.prepare("SELECT key, value_json FROM store_kv").all();
+      const state = {};
+      for (const row of rows) {
+        try {
+          state[row.key] = JSON.parse(row.value_json);
+        } catch {
+        }
+      }
+      res.json({ ok: true, state });
+    } catch {
+      res.json({ ok: true, state: {} });
+    }
+  });
+  app.put("/api/admin/store-state", requireAdmin, (req, res) => {
+    const allowedKeys = /* @__PURE__ */ new Set([
+      "products",
+      "categories",
+      "coupons",
+      "storeSettings",
+      "seo",
+      "policy"
+    ]);
+    const body = req.body || {};
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const stmt = storeDb.prepare(
+      `INSERT INTO store_kv (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    );
+    let savedCount = 0;
+    for (const [key, val] of Object.entries(body)) {
+      if (!allowedKeys.has(key) || val === void 0) continue;
+      stmt.run(key, JSON.stringify(val), now);
+      savedCount++;
+    }
+    res.json({ ok: true, savedCount });
   });
   app.get("/api/product-images/:id", (req, res) => {
     const imageId = String(req.params.id || "").trim();
