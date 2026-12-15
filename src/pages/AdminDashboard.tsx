@@ -703,7 +703,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           nameAr: pNameAr.trim(),
           nameEn: pNameEn.trim(),
           descriptionAr: pDescAr.trim(),
-          categoryId: pCatId,
+          categoryId: pCatId || categories[0]?.id || '',
           price: numericPrice,
           salePrice: numericSale,
           costPrice: numericCost,
@@ -729,7 +729,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       nameAr: pNameAr.trim(),
       nameEn: pNameEn.trim() || 'Luxury Tech Item',
       descriptionAr: pDescAr.trim() || 'منتج فاخر من تشكيلة المصمم الأقوى بالرياض.',
-      categoryId: pCatId,
+      categoryId: pCatId || categories[0]?.id || '',
       price: numericPrice,
       salePrice: numericSale,
       costPrice: numericCost,
@@ -2742,7 +2742,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div>
                       <label className="block text-xs font-semibold mb-1">القسم</label>
                       <select
-                        value={pCatId}
+                        value={pCatId || categories[0]?.id || ''}
                         onChange={(e) => setPCatId(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
                       >

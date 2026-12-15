@@ -308,17 +308,31 @@ export async function loadInitialStoreState(): Promise<StoreSnapshot> {
         remoteSettingsRow?.policy ?? readJson(KEYS.policy, INITIAL_RETURN_POLICY)
       );
 
+      const remoteCategories =
+        !catRes.error && Array.isArray(catRes.data) && catRes.data.length > 0
+          ? (catRes.data as Array<Record<string, unknown>>).map((c) => ({
+              id: String(c.id || ''),
+              nameAr: String(c.nameAr || c.name_ar || ''),
+              nameEn: String(c.nameEn || c.name_en || ''),
+              slug: String(c.slug || ''),
+              descriptionAr: String(c.descriptionAr || c.description_ar || ''),
+              bulkDiscountPercent: Number(c.bulkDiscountPercent ?? c.discount_percentage ?? 0),
+              hidden: typeof c.hidden === 'boolean' ? c.hidden : c.is_active === false,
+            }))
+          : readJson(KEYS.categories, INITIAL_CATEGORIES);
+
+      const remoteProducts =
+        !prodRes.error && Array.isArray(prodRes.data) && prodRes.data.length > 0
+          ? (prodRes.data as Product[])
+          : readJson(KEYS.products, INITIAL_PRODUCTS);
+
       if (
-        !prodRes.error &&
-        prodRes.data &&
-        prodRes.data.length > 0 &&
-        !catRes.error &&
-        catRes.data &&
-        catRes.data.length > 0
+        (!prodRes.error && prodRes.data && prodRes.data.length > 0) ||
+        (!catRes.error && catRes.data && catRes.data.length > 0)
       ) {
         return {
-          products: prodRes.data as Product[],
-          categories: catRes.data as Category[],
+          products: remoteProducts,
+          categories: remoteCategories,
           coupons:
             !cpnRes.error && cpnRes.data?.length
               ? (cpnRes.data as Coupon[])

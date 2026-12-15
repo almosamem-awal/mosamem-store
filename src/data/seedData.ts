@@ -15,7 +15,35 @@ export function getFallbackProductArt(categoryId?: string, _seed?: number | stri
   return `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600"><rect width="600" height="600" fill="%23111827"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="%23f97316" font-family="sans-serif" font-size="28">${label}</text></svg>`;
 }
 
-export const INITIAL_CATEGORIES: Category[] = [];
+export const INITIAL_CATEGORIES: Category[] = [
+  {
+    id: 'cat-phone-accessories',
+    nameAr: 'إكسسوارات الهواتف',
+    nameEn: 'Phone Accessories',
+    slug: 'phone-accessories',
+    descriptionAr: 'إكسسوارات الهواتف الذكية والشواحن والكفرات',
+    bulkDiscountPercent: 0,
+    hidden: false,
+  },
+  {
+    id: 'cat-smart-toys',
+    nameAr: 'ألعاب الأطفال الحديثة',
+    nameEn: 'Smart Toys & STEM',
+    slug: 'smart-toys',
+    descriptionAr: 'ألعاب ذكية وتعليمية حديثة للأطفال',
+    bulkDiscountPercent: 0,
+    hidden: false,
+  },
+  {
+    id: 'cat-luxury-gifts',
+    nameAr: 'الهدايا والتحف والزينة',
+    nameEn: 'Luxury Gifts & Decor',
+    slug: 'luxury-gifts',
+    descriptionAr: 'هدايا فاخرة وتحف وديكورات مميزة',
+    bulkDiscountPercent: 0,
+    hidden: false,
+  },
+];
 export const INITIAL_COUPONS: Coupon[] = [];
 export const INITIAL_ORDERS: Order[] = [];
 export const INITIAL_PRODUCTS: Product[] = [];
