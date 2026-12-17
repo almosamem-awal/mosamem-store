@@ -1391,7 +1391,13 @@ async function startServer() {
     summary: string;
   }> = [];
 
-  // Salla Webhook Listener (fail-closed constant-time signature check)
+  const sallaRuntimeConfig = {
+    webhookSecret: (process.env.SALLA_WEBHOOK_SECRET || '').trim(),
+    accessToken: (process.env.SALLA_ACCESS_TOKEN || '').trim(),
+    refreshToken: '',
+  };
+
+  // Salla Webhook Listener (fail-closed constant-time signature/token check)
   app.post('/api/salla/webhook', (req, res) => {
     const body = (req.body || {}) as {
       event?: string;
@@ -1400,15 +1406,37 @@ async function startServer() {
     };
     const eventName =
       typeof body.event === 'string' ? body.event.slice(0, 80) : 'salla.webhook.ping';
+    const authHeader = (req.headers['authorization'] as string | undefined) || '';
+    const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : authHeader.trim();
     const signatureHeader =
       (req.headers['x-salla-signature'] as string | undefined) ||
       (req.headers['x-webhook-secret'] as string | undefined) ||
+      bearerToken ||
       '';
-    const expectedSecret = (process.env.SALLA_WEBHOOK_SECRET || '').trim();
+    const expectedSecret = (
+      sallaRuntimeConfig.webhookSecret ||
+      process.env.SALLA_WEBHOOK_SECRET ||
+      ''
+    ).trim();
     const verified =
       expectedSecret.length > 0 &&
       signatureHeader.length > 0 &&
       constantTimeStringEqual(signatureHeader, expectedSecret);
+
+    if (verified && eventName === 'app.store.authorize' && body.data) {
+      const incomingAccess =
+        typeof body.data.access_token === 'string' ? body.data.access_token.trim() : '';
+      const incomingRefresh =
+        typeof body.data.refresh_token === 'string' ? body.data.refresh_token.trim() : '';
+      if (incomingAccess) {
+        sallaRuntimeConfig.accessToken = incomingAccess;
+      }
+      if (incomingRefresh) {
+        sallaRuntimeConfig.refreshToken = incomingRefresh;
+      }
+    }
 
     const record = {
       id: `salla-evt-${crypto.randomUUID().slice(0, 8)}`,
@@ -1442,17 +1470,73 @@ async function startServer() {
 
   // Salla Catalog & Orders Bidirectional Sync Proxy (SuperAdmin only)
   app.post('/api/salla/sync', requireSuperAdmin, async (req, res) => {
-    const { action, accessToken, localCount } = (req.body || {}) as {
+    const { action, accessToken, webhookSecret, localCount, products } = (req.body || {}) as {
       action?: 'catalog' | 'orders';
       accessToken?: string;
+      webhookSecret?: string;
       localCount?: number;
+      products?: Array<{
+        name?: string;
+        nameAr?: string;
+        price?: number;
+        stock?: number;
+        sku?: string;
+        description?: string;
+      }>;
     };
+    if (typeof webhookSecret === 'string' && webhookSecret.trim()) {
+      sallaRuntimeConfig.webhookSecret = webhookSecret.trim();
+    }
+    if (typeof accessToken === 'string' && accessToken.trim()) {
+      sallaRuntimeConfig.accessToken = accessToken.trim();
+    }
     const targetAction = action === 'orders' ? 'orders' : 'catalog';
     const countFallback = typeof localCount === 'number' ? localCount : 0;
-    const token = (process.env.SALLA_ACCESS_TOKEN || accessToken || '').trim();
+    const token = (
+      sallaRuntimeConfig.accessToken ||
+      process.env.SALLA_ACCESS_TOKEN ||
+      accessToken ||
+      ''
+    ).trim();
 
     if (token) {
       try {
+        if (targetAction === 'catalog' && Array.isArray(products) && products.length > 0) {
+          let pushedCount = 0;
+          for (const item of products) {
+            const productName = (item.nameAr || item.name || '').trim();
+            if (!productName) continue;
+            const pushRes = await fetch('https://api.salla.dev/admin/v2/products', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({
+                name: productName,
+                price: typeof item.price === 'number' && item.price > 0 ? item.price : 1,
+                product_type: 'product',
+                quantity: typeof item.stock === 'number' && item.stock >= 0 ? item.stock : 1,
+                sku: item.sku || undefined,
+                description: item.description || productName,
+                status: 'sale',
+              }),
+            });
+            if (pushRes.ok) {
+              pushedCount += 1;
+            }
+          }
+          res.json({
+            ok: true,
+            mode: 'salla-live-api',
+            action: targetAction,
+            syncedCount: pushedCount,
+            messageAr: `تمت مزامنة ورفع ${pushedCount} منتج مباشرة إلى متجر سلة.`,
+          });
+          return;
+        }
+
         const endpoint =
           targetAction === 'orders'
             ? 'https://api.salla.dev/admin/v2/orders?per_page=20'
