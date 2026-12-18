@@ -1535,6 +1535,15 @@ async function startServer() {
           for (const item of products) {
             const productName = (item.nameAr || item.name || '').trim();
             if (!productName) continue;
+            const productPayload = {
+              name: productName,
+              price: typeof item.price === 'number' && item.price > 0 ? item.price : 1,
+              product_type: 'product',
+              quantity: typeof item.stock === 'number' && item.stock >= 0 ? item.stock : 1,
+              sku: item.sku || undefined,
+              description: item.description || productName,
+              status: 'sale',
+            };
             const pushRes = await fetch('https://api.salla.dev/admin/v2/products', {
               method: 'POST',
               headers: {
@@ -1542,18 +1551,45 @@ async function startServer() {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
               },
-              body: JSON.stringify({
-                name: productName,
-                price: typeof item.price === 'number' && item.price > 0 ? item.price : 1,
-                product_type: 'product',
-                quantity: typeof item.stock === 'number' && item.stock >= 0 ? item.stock : 1,
-                sku: item.sku || undefined,
-                description: item.description || productName,
-                status: 'sale',
-              }),
+              body: JSON.stringify(productPayload),
             });
             if (pushRes.ok) {
               pushedCount += 1;
+            } else if (item.sku) {
+              const searchRes = await fetch(
+                `https://api.salla.dev/admin/v2/products?keyword=${encodeURIComponent(item.sku)}`,
+                {
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    Accept: 'application/json',
+                  },
+                }
+              );
+              if (searchRes.ok) {
+                const searchData = (await searchRes.json()) as {
+                  data?: Array<{ id?: number | string; sku?: string }>;
+                };
+                const existing = Array.isArray(searchData.data)
+                  ? searchData.data.find((p) => p.sku === item.sku) || searchData.data[0]
+                  : undefined;
+                if (existing?.id) {
+                  const updateRes = await fetch(
+                    `https://api.salla.dev/admin/v2/products/${existing.id}`,
+                    {
+                      method: 'PUT',
+                      headers: {
+                        Authorization: `Bearer ${token}`,
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                      },
+                      body: JSON.stringify(productPayload),
+                    }
+                  );
+                  if (updateRes.ok) {
+                    pushedCount += 1;
+                  }
+                }
+              }
             }
           }
           res.json({

@@ -716,6 +716,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       onSaveProducts(updated);
       void attachProductImagesInDatabase(editingProduct.id, finalImages);
+      if (draftSalla.enabled) {
+        void triggerSallaSync({
+          action: 'catalog',
+          accessToken: draftSalla.accessToken,
+          localCount: 1,
+          products: [
+            {
+              name: pNameEn.trim() || pNameAr.trim(),
+              nameAr: pNameAr.trim(),
+              price: numericSale ?? numericPrice,
+              stock: numericStock,
+              sku: pSku.trim(),
+              description: pDescAr.trim(),
+            },
+          ],
+        });
+      }
       setEditingProduct(null);
       setPImageUrl('');
       showSaved(`تم تحديث بيانات المنتج وحفظ ${finalImages.length} صورة بنجاح.`);
