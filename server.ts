@@ -1391,10 +1391,34 @@ async function startServer() {
     summary: string;
   }> = [];
 
+  const sallaTokenFile = path.resolve(process.cwd(), '.salla-tokens.json');
+  const loadSallaTokens = (): { webhookSecret: string; accessToken: string; refreshToken: string } => {
+    try {
+      if (fs.existsSync(sallaTokenFile)) {
+        const parsed = JSON.parse(fs.readFileSync(sallaTokenFile, 'utf8')) as Record<string, unknown>;
+        return {
+          webhookSecret: typeof parsed.webhookSecret === 'string' ? parsed.webhookSecret.trim() : '',
+          accessToken: typeof parsed.accessToken === 'string' ? parsed.accessToken.trim() : '',
+          refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken.trim() : '',
+        };
+      }
+    } catch {
+      // ignore corrupted token file
+    }
+    return { webhookSecret: '', accessToken: '', refreshToken: '' };
+  };
+  const persistedSalla = loadSallaTokens();
   const sallaRuntimeConfig = {
-    webhookSecret: (process.env.SALLA_WEBHOOK_SECRET || '').trim(),
-    accessToken: (process.env.SALLA_ACCESS_TOKEN || '').trim(),
-    refreshToken: '',
+    webhookSecret: (process.env.SALLA_WEBHOOK_SECRET || persistedSalla.webhookSecret || '').trim(),
+    accessToken: (process.env.SALLA_ACCESS_TOKEN || persistedSalla.accessToken || '').trim(),
+    refreshToken: persistedSalla.refreshToken || '',
+  };
+  const saveSallaTokens = () => {
+    try {
+      fs.writeFileSync(sallaTokenFile, JSON.stringify(sallaRuntimeConfig, null, 2), 'utf8');
+    } catch {
+      // ignore disk write errors
+    }
   };
 
   // Salla Webhook Listener (fail-closed constant-time signature/token check)
@@ -1435,6 +1459,9 @@ async function startServer() {
       }
       if (incomingRefresh) {
         sallaRuntimeConfig.refreshToken = incomingRefresh;
+      }
+      if (incomingAccess || incomingRefresh) {
+        saveSallaTokens();
       }
     }
 
@@ -1486,9 +1513,11 @@ async function startServer() {
     };
     if (typeof webhookSecret === 'string' && webhookSecret.trim()) {
       sallaRuntimeConfig.webhookSecret = webhookSecret.trim();
+      saveSallaTokens();
     }
     if (typeof accessToken === 'string' && accessToken.trim()) {
       sallaRuntimeConfig.accessToken = accessToken.trim();
+      saveSallaTokens();
     }
     const targetAction = action === 'orders' ? 'orders' : 'catalog';
     const countFallback = typeof localCount === 'number' ? localCount : 0;
