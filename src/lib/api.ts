@@ -755,6 +755,14 @@ export async function triggerSallaSync(params: {
   action: 'catalog' | 'orders';
   accessToken: string;
   localCount: number;
+  products?: Array<{
+    name?: string;
+    nameAr?: string;
+    price?: number;
+    stock?: number;
+    sku?: string;
+    description?: string;
+  }>;
 }): Promise<{ ok: boolean; syncedCount: number; messageAr: string; mode: string }> {
   try {
     const res = await fetch('/api/salla/sync', {

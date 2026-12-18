@@ -744,6 +744,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     onSaveProducts([newProd, ...products]);
     void attachProductImagesInDatabase(newProductId, finalImages);
+    if (draftSalla.enabled) {
+      void triggerSallaSync({
+        action: 'catalog',
+        accessToken: draftSalla.accessToken,
+        localCount: 1,
+        products: [
+          {
+            name: newProd.nameEn || newProd.nameAr,
+            nameAr: newProd.nameAr,
+            price: newProd.salePrice ?? newProd.price,
+            stock: newProd.stock,
+            sku: newProd.sku,
+            description: newProd.descriptionAr,
+          },
+        ],
+      });
+    }
     setIsAddingProduct(false);
     setPImageUrl('');
     showSaved(`تمت إضافة المنتج الجديد مع ${finalImages.length} صورة في قاعدة البيانات.`);
@@ -4670,6 +4687,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         action: 'catalog',
                         accessToken: draftSalla.accessToken,
                         localCount: products.length,
+                        products: products.map((p) => ({
+                          name: p.nameEn || p.nameAr,
+                          nameAr: p.nameAr,
+                          price: p.salePrice ?? p.price,
+                          stock: p.stock,
+                          sku: p.sku,
+                          description: p.descriptionAr,
+                        })),
                       });
                       setSallaSyncing(null);
                       const updated: SallaIntegrationSettings = {
